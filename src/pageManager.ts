@@ -27,9 +27,15 @@ class PageManager {
   page: Page | null = null;
   pageFilePath: string | null = null;
   pageInnerLocation: InnerLocation | null = null;
-  queuedPage: { pageFilePath: string; innerLocation: InnerLocation } | null =
-    null;
+  queuedPage: {
+    pageFilePath: string;
+    innerLocation: InnerLocation;
+    forced: boolean;
+    notesData: NoteData[];
+  } | null = null;
   makingPage: boolean = false;
+  /** fetch/processPage 异步期间若又来了 onPage，递增后用于丢弃过期结果（与旧 assets/index.html 一致） */
+  pageVersion: number = 0;
 
   quickSelection = new QuickSelection();
   additionalCSSElement: HTMLStyleElement;
@@ -194,23 +200,36 @@ class PageManager {
         ))
     );
 
+    const version = ++this.pageVersion;
+
     if (this.makingPage) {
-      this.queuedPage = { pageFilePath, innerLocation };
+      this.queuedPage = {
+        pageFilePath,
+        innerLocation,
+        forced,
+        notesData,
+      };
       return;
     }
-    this.makingPage = true;
 
-    // TODO check both innerLocation type and identifier
+    // 与旧包一致：进入主流程时置 makingPage，并用逗号表达式等价于先赋值再判断
     if (
+      ((this.makingPage = true),
       forced ||
-      innerLocation.identifier != this.pageInnerLocation?.identifier ||
-      pageFilePath != this.pageFilePath
+        innerLocation.identifier != this.pageInnerLocation?.identifier ||
+        pageFilePath != this.pageFilePath)
     ) {
       if (forced || pageFilePath != this.pageFilePath) {
-        // Recreate the page if the html is different
-
         window.history.pushState("", "", "/");
         const html = await (await fetch(pageFilePath)).text();
+
+        if (this.pageVersion !== version) {
+          console.log(
+            `onPage version expired: ${version} vs ${this.pageVersion}, skipping page creation`
+          );
+          this.makingPage = false;
+          return;
+        }
 
         this.page?.destroy();
         this.pageFilePath = pageFilePath;
@@ -223,6 +242,15 @@ class PageManager {
           this.onNotePress.bind(this)
         );
         await this.processPage(this.page);
+
+        if (this.pageVersion !== version) {
+          console.log(
+            `onPage version expired after processPage: ${version} vs ${this.pageVersion}`
+          );
+          this.makingPage = false;
+          return;
+        }
+
         this.page.initialize();
       }
 
@@ -232,22 +260,14 @@ class PageManager {
       this.page.innerPage =
         this.page.getInnerPageFromInnerLocation(innerLocation);
       this.page.applyStyleShowInnerPage();
-      // console.log(
-      //   "originalNodesData",
-      //   this.page.originalNodesData
-      //     .filter((n) => n.type === 3)
-      //     .map((n) => n.parts[0].node)
-      // );
     }
 
     this.makingPage = false;
+
     if (this.queuedPage) {
-      this.onPage(
-        this.queuedPage.pageFilePath,
-        this.queuedPage.innerLocation,
-        forced,
-        notesData
-      );
+      const q = this.queuedPage;
+      this.queuedPage = null;
+      this.onPage(q.pageFilePath, q.innerLocation, q.forced, q.notesData);
     } else {
       this.onPageReady();
     }
@@ -273,11 +293,13 @@ class PageManager {
   }
 
   onPageReady() {
+    const pageWordLengths = this.page!.computePageWordLengths();
     notifyReady(
       this.page!.innerPage,
       this.page!.innerPages,
       this.page!.passedAnchors,
-      this.page!.consistentInnerLocation!
+      this.page!.consistentInnerLocation!,
+      pageWordLengths
     );
   }
 

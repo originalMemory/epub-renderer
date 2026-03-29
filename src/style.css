@@ -3,7 +3,8 @@ body {
   margin: 0 !important;
   padding: 0 !important;
   overflow: hidden;
-  background-color: white;
+  /* 透明以便透出 Flutter EpubBgView；勿用 white，否则整页底会变白 */
+  background-color: transparent;
   font-variation-settings: "opsz" 32;
 }
 

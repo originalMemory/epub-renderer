@@ -447,6 +447,48 @@ class Page {
       Number(window.getComputedStyle(this._element).left.replace("px", ""))
     );
   };
+
+  /**
+   * 与桌面 epub 分页 measurePageCharCount 类似：按 inner 页横向条带统计，
+   * 若某文本节点任一 rect 落在该条带内则整段 node 长度计入该页（与 desktop_epub_pagination.js 一致）。
+   */
+  computePageWordLengths(): number[] {
+    const n = this._innerPages;
+    if (n <= 0) {
+      return [];
+    }
+    const lengths = new Array<number>(n).fill(0);
+    const walker = document.createTreeWalker(
+      this._element,
+      NodeFilter.SHOW_TEXT,
+      null
+    );
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      const text = node.nodeValue;
+      if (!text || !/\S/.test(text)) {
+        continue;
+      }
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rects = range.getClientRects();
+      const hitPages = new Set<number>();
+      for (let i = 0; i < rects.length; i++) {
+        const r = rects[i];
+        if (r.width <= 0 || r.height <= 0) {
+          continue;
+        }
+        const p = this._getInnerPageOfBoundingRect(r);
+        if (p >= 0 && p < n) {
+          hitPages.add(p);
+        }
+      }
+      for (const p of hitPages) {
+        lengths[p] += text.length;
+      }
+    }
+    return lengths;
+  }
 }
 
 export default Page;

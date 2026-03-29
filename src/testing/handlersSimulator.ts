@@ -45,8 +45,9 @@ const createHandlers = () => {
     console.log(ranges);
   });
 
-  createHandler("ready", (_, __, ___, consistentLocation) => {
+  createHandler("ready", (_, __, ___, consistentLocation, pageWordLengths) => {
     console.log(consistentLocation);
+    console.log("pageWordLengths", pageWordLengths);
   });
 };
 

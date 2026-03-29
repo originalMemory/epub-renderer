@@ -141,14 +141,16 @@ export const notifyReady = (
   innerPage: number,
   innerPages: number,
   passedAnchors: String[],
-  consistentInnerLocation: InnerLocation
+  consistentInnerLocation: InnerLocation,
+  pageWordLengths: number[]
 ) => {
   callHandler(
     "ready",
     innerPage,
     innerPages,
     passedAnchors,
-    consistentInnerLocation
+    consistentInnerLocation,
+    pageWordLengths
   );
 };
 
