@@ -1,4 +1,5 @@
-import Page, { OriginalNodeData } from "../components/page";
+import type Page from "../components/page";
+import type { OriginalNodeData } from "../components/page";
 
 export const findNodeByOriginalNodeData = (
   originalNodeData: OriginalNodeData,

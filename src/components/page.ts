@@ -1,494 +1,171 @@
-import InnerLocation, {
-  InnerAnchor,
-  InnerElement,
-  InnerPage,
-  InnerNode,
-  InnerTextNode,
-} from "../models/innerLocation";
-import NoteData, { findNodeByOriginalNodeData } from "../models/noteData";
-import calculateInnerPages from "../utils/calculateInnerPages";
-import clamp from "../utils/clamp";
-import findFirstVisibleElement from "../utils/findFirstVisibleElement";
-import findFirstVisibleText from "../utils/findFirstVisibleText";
+import NoteData, { NoteRangeData } from "../models/noteData";
 import getAllNodes from "../utils/getAllNodes";
-// import getAllTextNodes from "../utils/getAllTextNodes";
 import highlightElements from "../utils/highlightElements";
-import nodeGetBoundingClientRect from "../utils/nodeGetBoundingClientRect";
-
-export enum StyleThemes {
-  light,
-  dark,
-}
 
 export interface StyleProperties {
-  margin: {
-    side: number;
-    top: number;
-    bottom: number;
-  };
   fontSizeMultiplier: number;
   lineHeightMultiplier: number;
   letterSpacingAdder: number;
   wordSpacingAdder: number;
   weightMultiplier: number;
-  align: "left" | "center" | "right" | "justify";
+  align: string;
   fontFamily: string;
-  fontPath: string;
-  theme: StyleThemes;
 }
-
-const notesColorToName = ["yellow", "green", "blue", "red"];
 
 export class OriginalNodeData {
-  constructor(
-    public parts: { node: Node; preLength: number }[],
-    public type: number
-  ) {}
+  constructor(public parts: { node: Node; preLength: number }[]) {}
 
-  getOffsetOfNode(node: Node): number {
-    const partIndex = this.parts.findIndex((part) => part.node == node);
-    return (
-      this.parts[partIndex].preLength +
-      this.parts
-        .filter((_, i) => i < partIndex)
-        .reduce(
-          (passed, part) =>
-            passed + part.preLength + (part.node.textContent?.length ?? 0),
-          0
-        )
-    );
+  getOffsetOfNode(node: Node) {
+    let offset = 0;
+    for (const part of this.parts) {
+      offset += part.preLength;
+      if (part.node === node) return offset;
+      offset += part.node.textContent?.length ?? 0;
+    }
+    throw new Error("选区不属于当前章节");
   }
 }
 
-class Page {
-  constructor(
-    public readonly parent: Element,
-    public readonly initialHtml: string,
-    private _style: StyleProperties,
-    notes: NoteData[],
-    private readonly onNotePressed: (noteId: string) => void
-  ) {
-    this._element = document.createElement("div");
-    this._element.style.columnWidth = "100vw";
-    this._element.style.position = "absolute";
-    this._element.style.inset = "0";
-    this._element.className = "page";
+function originalStyle(element: HTMLElement) {
+  const css = getComputedStyle(element);
+  return {
+    element,
+    size: parseFloat(css.fontSize),
+    weight: Number(css.fontWeight),
+    height: css.lineHeight === "normal" ? "1.5em" : css.lineHeight,
+    spacing: css.letterSpacing === "normal" ? "0px" : css.letterSpacing,
+    words: css.wordSpacing === "normal" ? "2px" : css.wordSpacing,
+    align: css.textAlign,
+    indent: css.textIndent,
+    margin: css.marginInlineStart,
+    family: css.fontFamily,
+  };
+}
 
-    this.container = document.createElement("div");
-    this.container.style.position = "fixed";
-    this.container.style.inset = "0";
-    this.container.style.width = "100%";
-    this.container.style.height = "100%";
+function resourceReady(el: HTMLImageElement | HTMLLinkElement) {
+  return new Promise<void>(resolve => {
+    el.onload = el.onerror = () => resolve();
+  });
+}
 
-    this.container.appendChild(this._element);
-    this.parent.appendChild(this.container);
-
-    this.renderHTML(initialHtml);
-    this._allAnchors = Array.from(this._element.querySelectorAll("[id]"));
-    this._allElements = Array.from(this._element.querySelectorAll("*"));
-    // const allTextNodes = getAllTextNodes(this._element).slice(1);
-    this._originalNodesData = getAllNodes(this._element)
-      .slice(1)
-      .map(
-        (node) =>
-          new OriginalNodeData(
-            [
-              {
-                node,
-                preLength: 0,
-              },
-            ],
-            node.nodeType
-          )
-      );
-
-    notes.forEach((note) => {
-      const ranges = note.ranges.map((rangeData) => {
-        return rangeData.toRange(this);
-      });
-
-      const selection = window.getSelection();
-
-      if (selection == null) return;
-
-      selection.removeAllRanges();
-      ranges.forEach((range) => selection.addRange(range));
-
-      highlightElements(
-        selection,
-        [
-          `__highlight-${notesColorToName[note.color]}`,
-          "__note",
-          `__note-id-${note.id}`,
-          note.hasDescription ? "__note-has-desc" : "",
-          "__highlight-bold",
-        ].join(" "),
-        this.originalNodesData
-      );
-    });
-
-    window.getSelection()?.removeAllRanges();
-
-    this._noteElements = new Map();
-
-    Array.from(this._element.getElementsByClassName("__note")).map((node) => {
-      const id =
-        Array.from(node.classList)
-          .find((className) => className.startsWith("__note-id"))
-          ?.substring(10) ?? "";
-
-      node.addEventListener("click", (e) => {
-        e.preventDefault();
-        this.onNotePressed(id);
-      });
-
-      if (this._noteElements.has(id)) {
-        this._noteElements.set(id, this._noteElements.get(id)!.concat(node));
-      } else {
-        this._noteElements.set(id, [node]);
-      }
-    });
-  }
-
-  public passedAnchors: string[] = [];
-  public container: HTMLElement;
-  private _innerPage: number = 0;
-  private _allAnchors;
-  private _allElements;
-  private _originalNodesData: OriginalNodeData[];
-  private _noteElements: Map<string, Element[]>;
-  public consistentInnerLocation: InnerElement | InnerNode | null = null;
-
-  get style() {
-    return this._style;
-  }
-
-  get innerPages() {
-    return this._innerPages;
-  }
-
-  get innerPage() {
-    return this._innerPage;
-  }
+export default class Page {
+  readonly element = document.createElement("div");
+  private nodes?: OriginalNodeData[];
 
   get originalNodesData() {
-    return this._originalNodesData;
+    // 书签按章节 DOM 的原始节点序号定位。无选区、无书签时不创建节点索引。
+    return this.nodes ??= getAllNodes(this.element).slice(1)
+      .map(node => new OriginalNodeData([{ node, preLength: 0 }]));
+  }
+  private elements: ReturnType<typeof originalStyle>[] = [];
+  private layout = "";
+  private current = -1;
+  private readingOffset = 0;
+  private starts = [0];
+
+  constructor(parent: HTMLElement, readonly path: string, readonly html: string, readonly notesKey: string, notes: NoteData[]) {
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const content = template.content;
+    content.querySelectorAll("script,iframe,object,embed,base,meta,link:not([rel~=stylesheet])").forEach(el => el.remove());
+    for (const el of content.querySelectorAll("*")) {
+      for (const name of el.getAttributeNames()) {
+        if (name.startsWith("on")) el.removeAttribute(name);
+      }
+    }
+    this.element.className = "page";
+    this.element.appendChild(content);
+    parent.replaceChildren(this.element);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    for (const note of notes) {
+      for (const r of note.ranges) {
+        try {
+          const range = new NoteRangeData(r.startNodeIndex, r.startOffset, r.endNodeIndex, r.endOffset).toRange(this);
+          selection.addRange(range);
+          const color = ["yellow", "green", "blue", "red"][note.color];
+          highlightElements(selection, `__highlight-${color} __highlight-bold`, this.originalNodesData);
+        } catch (error) {
+          console.warn("跳过无效的书签高亮", note.id, error);
+        } finally {
+          selection.removeAllRanges();
+        }
+      }
+    }
   }
 
-  get noteElements() {
-    return this._noteElements;
+  async prepare() {
+    const pending: Promise<void>[] = [];
+    for (const link of this.element.querySelectorAll("link")) {
+      if (!link.sheet) pending.push(resourceReady(link));
+    }
+    for (const image of this.element.querySelectorAll("img")) {
+      image.loading = "eager";
+      if (!image.complete) pending.push(resourceReady(image));
+    }
+    await Promise.all(pending);
+    if (!this.element.isConnected) return;
+    this.elements = Array.from(this.element.querySelectorAll<HTMLElement>("*:not(style,link,title)"), originalStyle);
   }
 
-  set innerPage(value: number) {
-    this._innerPage = value;
-    if (this._innerPage < 0) {
-      this._innerPage = this.innerPages + this._innerPage;
+  private applyStyle(style: StyleProperties) {
+    for (const original of this.elements) {
+      const css = original.element.style;
+      css.fontSize = `${original.size * style.fontSizeMultiplier}px`;
+      css.lineHeight = `calc(${original.height} * ${style.lineHeightMultiplier})`;
+      css.letterSpacing = `calc(${original.spacing} + ${style.letterSpacingAdder}px)`;
+      css.wordSpacing = `calc(${original.words} + ${style.wordSpacingAdder}px)`;
+      css.fontWeight = String(original.weight * style.weightMultiplier);
+      css.textIndent = style.align === "center" ? "0px" : original.indent;
+      css.marginInlineStart = style.align === "center" ? "0px" : original.margin;
+      if (original.align !== "center") css.textAlign = style.align;
+      css.fontFamily = style.fontFamily && style.fontFamily !== "Default" ? style.fontFamily : original.family;
+      for (const name of ["Before", "Inside", "After"]) {
+        const field = ("break" + name) as "breakBefore" | "breakInside" | "breakAfter";
+        if (css[field]) css[field] = "column";
+      }
     }
-
-    this._innerPage = clamp(this._innerPage, 0, this.innerPages - 1);
   }
 
-  private _innerPages = 0;
-  private _element: HTMLElement;
-  private _pageElements: {
-    element: HTMLElement;
-    originalStyles: {
-      fontSize: string;
-      lineHeight: string;
-      letterSpacing: string;
-      wordSpacing: string;
-      fontWeight: number;
-      textAlign: string;
-      textIndent: string;
-      fontFamily: string;
-      marginInLineStart: string;
-    };
-  }[] = [];
-
-  initialize = () => {
-    this._element.querySelectorAll("*").forEach((elem) => {
-      const styles = window.getComputedStyle(elem);
-      this._pageElements.push({
-        element: elem as HTMLElement,
-        originalStyles: {
-          fontSize: styles.fontSize,
-          lineHeight: styles.lineHeight,
-          letterSpacing: styles.letterSpacing,
-          wordSpacing: styles.wordSpacing,
-          fontWeight: Number(styles.fontWeight),
-          textAlign: styles.textAlign,
-          textIndent: styles.textIndent,
-          fontFamily: styles.fontFamily,
-          marginInLineStart: styles.marginInlineStart,
-        },
-      });
-    });
-
-    this.applyStyle();
-
-    this._innerPages = calculateInnerPages(
-      this._element,
-      this.style.margin.side
-    );
-
-    console.log(`inner pages: ${this._innerPages}`);
-  };
-
-  getInnerPageFromInnerLocation = (innerLocation?: InnerLocation) => {
-    if (innerLocation instanceof InnerPage) {
-      return innerLocation.innerPage;
-    } else if (innerLocation instanceof InnerAnchor) {
-      try {
-        const anchorElement = this._element.querySelector(
-          `#${innerLocation.anchor}`
-        );
-
-        if (!anchorElement) {
-          return 0;
-        }
-
-        return this._getInnerPageOfBoundingRect(
-          anchorElement.getBoundingClientRect()
-        );
-      } catch {
-        return 0;
-      }
-    } else if (innerLocation instanceof InnerElement) {
-      try {
-        const element = this._allElements[innerLocation.elementIndex];
-
-        return this._getInnerPageOfBoundingRect(
-          element.getBoundingClientRect()
-        );
-      } catch {
-        return 0;
-      }
-    } else if (innerLocation instanceof InnerNode) {
-      try {
-        const res = findNodeByOriginalNodeData(
-          this.originalNodesData[innerLocation.nodeIndex],
-          innerLocation.characterIndex
-        );
-
-        return this._getInnerPageOfBoundingRect(
-          nodeGetBoundingClientRect(
-            res[0],
-            innerLocation.characterIndex - res[1]
-          )
-        );
-      } catch {
-        return 0;
-      }
-    } else if (innerLocation instanceof InnerTextNode) {
-      try {
-        let textNodeIndex = 0;
-
-        const res = findNodeByOriginalNodeData(
-          this.originalNodesData.find((ogNodeData) => {
-            if (ogNodeData.type == 3) {
-              if (textNodeIndex == innerLocation.textNodeIndex) {
-                return true;
-              }
-              textNodeIndex++;
-            }
-            return false;
-          }) ?? this.originalNodesData[this.originalNodesData.length - 1],
-          innerLocation.characterIndex
-        );
-
-        return this._getInnerPageOfBoundingRect(
-          nodeGetBoundingClientRect(
-            res[0],
-            innerLocation.characterIndex - res[1]
-          )
-        );
-      } catch {
-        return 0;
-      }
-    } else {
-      return 0;
-    }
-  };
-
-  destroy = () => {
-    this.container.remove();
-  };
-
-  private renderHTML = (html: string) => {
-    this._element.innerHTML = `${html}`;
-  };
-
-  private applyStyle = () => {
-    this._element.style.width = `calc(100vw - ${this.style.margin.side * 2}px)`;
-    this._element.style.height = `calc(100vh - ${this.style.margin.top}px - ${this.style.margin.bottom}px)`;
-    this._element.style.margin = `${this.style.margin.top}px ${this.style.margin.side}px ${this.style.margin.bottom}px ${this.style.margin.side}px`;
-    this._element.style.columnGap = `${this.style.margin.side}px`;
-
-    this._pageElements.forEach((props) => {
-      props.element.style.fontSize = `${
-        parseFloat(props.originalStyles.fontSize) *
-        this.style.fontSizeMultiplier
-      }px`;
-
-      props.element.style.lineHeight = `calc(${
-        props.originalStyles.lineHeight === "normal"
-          ? "1.5em"
-          : props.originalStyles.lineHeight
-      } * ${this.style.lineHeightMultiplier})`;
-
-      props.element.style.letterSpacing = `calc(${
-        props.originalStyles.letterSpacing === "normal"
-          ? "0px"
-          : props.originalStyles.letterSpacing
-      } + ${this.style.letterSpacingAdder}px)`;
-
-      props.element.style.wordSpacing = `calc(${
-        props.originalStyles.wordSpacing === "normal"
-          ? "2px"
-          : props.originalStyles.wordSpacing
-      } + ${this.style.wordSpacingAdder}px)`;
-
-      props.element.style.fontWeight = (
-        props.originalStyles.fontWeight * this.style.weightMultiplier
-      ).toString();
-
-      if (this.style.align === "center") {
-        props.element.style.textIndent = "0px";
-        props.element.style.marginInlineStart = "0px";
-      } else {
-        props.element.style.textIndent = props.originalStyles.textIndent;
-        props.element.style.marginInlineStart =
-          props.originalStyles.marginInLineStart;
-      }
-
-      if (props.originalStyles.textAlign !== "center") {
-        props.element.style.textAlign = this.style.align;
-      }
-
-      if (
-        this.style.fontFamily.length > 0 &&
-        this.style.fontFamily != "Default"
-      ) {
-        props.element.style.fontFamily = this.style.fontFamily;
-      } else {
-        props.element.style.fontFamily = props.originalStyles.fontFamily;
-      }
-
-      ["Before", "Inside", "After"].forEach((type) => {
-        const style: { [key: string]: any } = props.element.style;
-        if (style[`break${type}`] || style[`pageBreak${type}`]) {
-          style[`break${type}`] = "column";
-        }
-      });
-
-      // if (props.element.tagName === "IMG") {
-      //   props.element.style.maxWidth = `calc(100vw - ${
-      //     this.style.margin.side * 2
-      //   }px)`;
-      //   props.element.style.maxHeight = `calc(100vh - ${this.style.margin.top}px - ${this.style.margin.bottom}px)`;
-      // }
-    });
-  };
-
-  unsafelySetStyle = (style: StyleProperties) => {
-    this._style = style;
-    this.applyStyle();
-  };
-
-  applyStyleShowInnerPage = () => {
-    // The clipPath css property is extremely weird to calculate to show only the current page
-    // because it thinks the whole element is just the first page.
-    const includeCalc = `${this.innerPage * 100}vw - ${
-      this.style.margin.side
-    }px * ${this.innerPage}`;
-    this._element.style.clipPath = `inset(0 Calc((${includeCalc}) * -1) 0 Calc(${includeCalc})`;
-
-    this._element.style.left = `calc(${this.innerPage * -100}vw + ${
-      this.style.margin.side * this.innerPage
-    }px)`;
-
-    const firstVisibleText = findFirstVisibleText(this._element);
-    if (firstVisibleText == null) {
-      const firstElement = findFirstVisibleElement(this._element);
-      this.consistentInnerLocation = new InnerElement(
-        this._allElements.findIndex((elem) => elem == firstElement)
-      );
-    } else {
-      const nodeIndex = this.originalNodesData.findIndex((ogData) =>
-        ogData.parts.some((part) => part.node === firstVisibleText[0])
-      );
-
-      this.consistentInnerLocation = new InnerNode(
-        nodeIndex,
-        firstVisibleText[1] +
-          this.originalNodesData[nodeIndex].getOffsetOfNode(firstVisibleText[0])
-      );
-    }
-
-    this.passedAnchors = this._allAnchors
-      .filter(
-        (anchor) =>
-          this._getInnerPageOfBoundingRect(anchor.getBoundingClientRect()) <=
-          this._innerPage
-      )
-      .map((anchor) => anchor.id);
-  };
-
-  _getInnerPageOfBoundingRect = (boundingRect: DOMRect) => {
-    return Math.floor(
-      this._getBoundingRectConsistentLeft(boundingRect) /
-        (this._element.scrollWidth / this.innerPages)
-    );
-  };
-
-  _getBoundingRectConsistentLeft = (boundingRect: DOMRect) => {
-    return (
-      boundingRect.left -
-      Number(window.getComputedStyle(this._element).left.replace("px", ""))
-    );
-  };
-
-  /**
-   * 与桌面 epub 分页 measurePageCharCount 类似：按 inner 页横向条带统计，
-   * 若某文本节点任一 rect 落在该条带内则整段 node 长度计入该页（与 desktop_epub_pagination.js 一致）。
-   */
-  computePageWordLengths(): number[] {
-    const n = this._innerPages;
-    if (n <= 0) {
-      return [];
-    }
-    const lengths = new Array<number>(n).fill(0);
-    const walker = document.createTreeWalker(
-      this._element,
-      NodeFilter.SHOW_TEXT,
-      null
-    );
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      const text = node.nodeValue;
-      if (!text || !/\S/.test(text)) {
-        continue;
-      }
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      const rects = range.getClientRects();
-      const hitPages = new Set<number>();
-      for (let i = 0; i < rects.length; i++) {
-        const r = rects[i];
-        if (r.width <= 0 || r.height <= 0) {
-          continue;
-        }
-        const p = this._getInnerPageOfBoundingRect(r);
-        if (p >= 0 && p < n) {
-          hitPages.add(p);
-        }
-      }
-      for (const p of hitPages) {
-        lengths[p] += text.length;
+  async show(page: number, anchor: string, style: StyleProperties, keepPosition: boolean, active: () => boolean) {
+    const layout = JSON.stringify([innerWidth, innerHeight, style]);
+    if (layout !== this.layout) {
+      this.layout = "";
+      this.element.style.columnWidth = this.element.style.width = innerWidth + "px";
+      this.element.style.height = innerHeight + "px";
+      this.applyStyle(style);
+      this.element.style.left = "0";
+      void this.element.offsetWidth;
+      await document.fonts.ready;
+      if (!active()) return;
+      const count = Math.max(1, Math.round(this.element.scrollWidth / innerWidth));
+      const lengths = window.measurePageLengths(this.element, count, innerWidth, 0);
+      this.starts = [0];
+      for (const length of lengths) this.starts.push(this.starts[this.starts.length - 1] + length);
+      this.layout = layout;
+      // 连续重排始终使用上一次主动翻页的位置，避免逐次向前取整。
+      if (keepPosition && this.readingOffset > 0) {
+        page = count - 1;
+        while (page > 0 && this.starts[page] > this.readingOffset) page--;
       }
     }
-    return lengths;
+    if (anchor) {
+      const el = this.element.querySelector(`#${CSS.escape(anchor)}, a[name="${CSS.escape(anchor)}"]`);
+      const rect = el?.getClientRects()[0];
+      if (!rect) return { ...this.go(page), anchorMissing: true };
+      page = Math.floor((rect.left - this.element.getBoundingClientRect().left) / innerWidth);
+    }
+    return this.go(page, keepPosition);
+  }
+
+  go(page: number, keepPosition = false) {
+    const total = this.starts.length - 1;
+    const next = page < 0 ? total - 1 : Math.min(page, total - 1);
+    if (this.current < 0 || (!keepPosition && next !== this.current)) {
+      this.readingOffset = this.starts[next];
+    }
+    this.current = next;
+    this.element.style.left = `${-next * 100}vw`;
+    return { page: next, total, length: this.starts[next + 1] - this.starts[next] };
   }
 }
-
-export default Page;

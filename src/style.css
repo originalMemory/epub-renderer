@@ -12,12 +12,18 @@ html.dark {
   filter: invert(1) hue-rotate(0.5turn);
 }
 
-html.dark img,
-html.dark image {
-  filter: invert(1) hue-rotate(0.5turn);
-  max-width: 100%;
-  max-height: 100%;
+#app { position: absolute; inset: 0; overflow: hidden; }
+#app > .page {
+  position: absolute;
+  top: 0;
+  width: 100vw;
+  height: 100vh;
+  column-width: 100vw;
+  column-gap: 0;
+  column-fill: auto;
 }
+.page img, .page image, .page svg { max-width: 100%; max-height: 100%; }
+html.dark img, html.dark image { filter: invert(1) hue-rotate(.5turn); }
 
 a:link,
 a:visited {
@@ -28,30 +34,9 @@ a:visited {
   word-wrap: break-word !important;
 }
 
-@font-face {
-  font-family: "Merriweather";
-  src: url("/_fonts/variable/Merriweather.ttf") format("truetype-variations");
-}
-
-@font-face {
-  font-family: "Literata";
-  src: url("/_fonts/variable/Literata.ttf") format("truetype-variations");
-}
-
-@font-face {
-  font-family: "RobotoMono";
-  src: url("/_fonts/variable/RobotoMono.ttf") format("truetype-variations");
-}
-
 .__highlight-bold {
   text-shadow: 1px 1px 1px white;
 }
-
-/*
-html.dark .__highlight-bold {
-  text-shadow: 1px 1px 1px white;
-}
-*/
 
 .__note-has-desc {
   text-decoration-line: underline;
