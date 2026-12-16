@@ -11,7 +11,7 @@ window.createReaderBookmarks = function (root) {
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const image = node.nodeName === 'IMG';
       if (!image && node.nodeType !== Node.TEXT_NODE) continue;
-      if (node.parentElement.closest('style,script,title,#epub-custom-context-menu')) continue;
+      if (node.parentElement.closest('style,script,title')) continue;
       const value = image ? '\uFFFC' : compact(node.data);
       if (!value) continue;
       chunks.push(value);
@@ -38,8 +38,9 @@ window.createReaderBookmarks = function (root) {
     // Range.toString() 会丢掉图片，和章节索引中的位置不一致。
     const fragment = r.cloneContents();
     for (const node of fragment.querySelectorAll('style,script,title')) node.remove();
-    for (const image of fragment.querySelectorAll('img')) image.replaceWith('\uFFFC');
-    const content = fragment.textContent.trim();
+    const images = fragment.querySelectorAll('img');
+    for (const image of images) image.replaceWith('\uFFFC');
+    const content = images.length ? fragment.textContent.trim() : selected.toString().trim();
     return content ? make(first.start + skip, content) : null;
   }
 
@@ -67,7 +68,7 @@ window.createReaderBookmarks = function (root) {
     if (item.image) {
       if (end) r.setEndAfter(item.node);
       else r.setStartBefore(item.node);
-      return;
+      return lo;
     }
     let n = at - item.start;
     const data = item.node.data;
@@ -75,19 +76,20 @@ window.createReaderBookmarks = function (root) {
     while (i < data.length && (/\s/.test(data[i]) || n-- > 0)) i++;
     if (end) r.setEnd(item.node, i + 1);
     else r.setStart(item.node, i);
+    return lo;
   }
 
   function locate(mark) {
     const start = find(mark);
     if (start < 0) return null;
     const range = document.createRange();
-    point(range, start, false);
-    point(range, start + compact(mark.content).length - 1, true);
-    return range;
+    const first = point(range, start, false);
+    const last = point(range, start + compact(mark.content).length - 1, true);
+    return {range, first, last};
   }
 
   function pageOf(mark) {
-    const rect = locate(mark)?.getClientRects()[0];
+    const rect = locate(mark)?.range.getClientRects()[0];
     if (!rect) return -1;
     const origin = root === document.body ? -window.scrollX : root.getBoundingClientRect().left;
     return Math.floor((rect.left - origin) / innerWidth);
@@ -119,20 +121,35 @@ window.createReaderBookmarks = function (root) {
   }
 
   let layer;
-  let ranges = [];
+  let highlights = [];
+  const visible = [];
   let savedPages = new Set();
+  // 跨段 Range 会包含整块元素的矩形。只取文字片段，绘制和点击共用这些坐标。
+  const part = document.createRange();
+  function* textRects({range, first, last}) {
+    for (let i = first; i <= last; i++) {
+      const {node, image} = entries[i];
+      if (image) continue;
+      part.setStart(node, i === first ? range.startOffset : 0);
+      part.setEnd(node, i === last ? range.endOffset : node.length);
+      yield* part.getClientRects();
+    }
+  }
+
   function paint(page) {
     const saved = savedPages.has(page);
-    if (!ranges.length) return saved;
+    if (!highlights.length) return saved;
     if (!layer) {
       layer = document.createElement('div');
       layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:999';
       document.body.appendChild(layer);
     }
     const lines = document.createDocumentFragment();
-    for (const range of ranges) {
-      for (const rect of range.getClientRects()) {
+    visible.length = 0;
+    for (const highlight of highlights) {
+      for (const rect of textRects(highlight)) {
         if (rect.right <= 0 || rect.left >= innerWidth || !rect.width) continue;
+        visible.push({uuid: highlight.uuid, rect});
         const line = document.createElement('div');
         line.style.cssText = `position:absolute;left:${rect.left}px;top:${rect.top + rect.height * .12}px;width:${rect.width}px;height:${rect.height * .86}px;background:#309e952b;border-bottom:1px solid #278b82bd;border-radius:2px`;
         lines.appendChild(line);
@@ -143,10 +160,96 @@ window.createReaderBookmarks = function (root) {
   }
 
   function set(marks) {
-    ranges = marks.filter(m => m.kind === 'highlight').map(locate).filter(Boolean);
+    highlights = [];
+    for (const mark of marks) {
+      if (mark.kind !== 'highlight') continue;
+      const location = locate(mark);
+      if (location) highlights.push({uuid: mark.uuid, ...location});
+    }
     savedPages = new Set(marks.filter(m => m.kind === 'bookmark').map(pageOf));
-    if (!ranges.length) dispose();
+    if (!highlights.length) dispose();
   }
-  function dispose() { layer?.remove(); layer = undefined; }
-  return {selection, quick, pageOf, set, paint, dispose};
+  function dispose() {
+    visible.length = 0;
+    layer?.remove();
+    layer = undefined;
+  }
+
+  function tapHighlight(x, y) {
+    const hit = visible.find(({rect}) => x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom);
+    if (!hit) return false;
+    const {uuid, rect} = hit;
+    window.flutter_inappwebview.callHandler('readerMenu', {uuid, x, top: rect.top, bottom: rect.bottom, whole: true});
+    return true;
+  }
+
+  function highlightAt(selected) {
+    return highlights.find(({range}) =>
+      range.compareBoundaryPoints(Range.START_TO_START, selected) <= 0 &&
+      range.compareBoundaryPoints(Range.END_TO_END, selected) >= 0)?.uuid;
+  }
+  return {selection, quick, pageOf, set, paint, dispose, highlightAt, tapHighlight};
+};
+
+// 拖动时只上报选区状态。菜单稳定后读取可见文本，用户点击划线才构造定位信息。
+window.installReaderSelection = function (getMarks, desktop) {
+  const send = (name, ...args) => window.flutter_inappwebview.callHandler(name, ...args);
+  const selected = () => !window.getSelection().isCollapsed;
+  let active = false, pending;
+  function menu(event) {
+    const selection = window.getSelection();
+    if (!selection.rangeCount || selection.isCollapsed) return;
+    const range = selection.getRangeAt(0);
+    const plain = selection.toString().trim();
+    if (!plain) return;
+    const rect = range.getBoundingClientRect();
+    const x = event ? event.clientX : Math.max(0, Math.min(innerWidth, rect.left + rect.width / 2));
+    const top = event ? event.clientY : Math.max(0, rect.top);
+    const bottom = event ? top : Math.min(innerHeight, rect.bottom);
+    const containsImage = range.cloneContents().querySelector('img') !== null;
+    send('readerMenu', {x, top, bottom, plain, containsImage,
+      uuid: getMarks().highlightAt(range)});
+  }
+  window.takeReaderHighlight = () => {
+    const mark = getMarks().selection();
+    window.getSelection().removeAllRanges();
+    return mark;
+  };
+  document.addEventListener('selectionchange', () => {
+    const next = selected();
+    if (next !== active) {
+      active = next;
+      send('selection', active);
+    }
+    if (!desktop) {
+      clearTimeout(pending);
+      if (next) pending = setTimeout(menu, 160);
+    }
+  });
+  document.addEventListener('contextmenu', event => {
+    if (!selected()) return;
+    event.preventDefault();
+    if (desktop) menu(event);
+  });
+  if (!desktop) return;
+  const editable = target => target.isContentEditable || target.closest('textarea,input');
+  document.addEventListener('keydown', event => {
+    if (editable(event.target) || !['ArrowLeft', 'ArrowRight', 'Escape'].includes(event.key)) return;
+    if (selected()) {
+      if (event.key === 'Escape') window.getSelection().removeAllRanges();
+      return;
+    }
+    event.preventDefault();
+    send('onKeyDown', event.key);
+  });
+  let down;
+  document.addEventListener('mousedown', event => {
+    down = event.button === 0 && !selected() && !editable(event.target) ? event : null;
+  });
+  document.addEventListener('click', event => {
+    if (!down || selected() || event.target.closest('a[href]') || event.timeStamp - down.timeStamp > 300) return;
+    if (Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) <= 5) {
+      if (!getMarks().tapHighlight(event.clientX, event.clientY)) send('onMouseClick', event.clientX, event.clientY);
+    }
+  });
 };

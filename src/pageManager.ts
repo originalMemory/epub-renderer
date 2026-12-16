@@ -25,8 +25,11 @@ interface Render extends Turn {
 
 declare global {
   interface Window {
+    installReaderSelection: (getMarks: () => Page["bookmarks"] | undefined, desktop: boolean) => void;
     createReaderBookmarks: (root: HTMLElement) => {
       selection(): Bookmark | null;
+      highlightAt(selected: Range): string | undefined;
+      tapHighlight(x: number, y: number): boolean;
       quick(): Bookmark | null;
       pageOf(mark: Bookmark): number;
       set(marks: Bookmark[]): void;
@@ -37,7 +40,7 @@ declare global {
     flutter_inappwebview: { callHandler: (event: string, ...args: unknown[]) => void };
     measurePageLengths: (root: HTMLElement, count: number, width: number, origin: number) => number[];
     renderPage: (request: Turn | Render) => void;
-    linkAt: (x: number, y: number) => string | null;
+    readerTap: (x: number, y: number) => string | null;
   }
 }
 
@@ -46,12 +49,14 @@ export function startReader() {
   const send = (name: string, ...args: unknown[]) => window.flutter_inappwebview.callHandler(name, ...args);
   let latest = 0;
   let current: Page | undefined;
+  window.installReaderSelection(() => current?.bookmarks, false);
   window.quickBookmark = () => current?.bookmarks.quick() ?? null;
   let pending: AbortController | undefined;
 
   window.renderPage = async request => {
     const { id, page } = request;
     latest = id;
+    window.getSelection()?.removeAllRanges();
     const active = () => latest === id;
     const ready = (result: ReturnType<Page["go"]>) =>
       send("ready", id, { ...result, saved: current!.bookmarks.paint(result.page) });
@@ -92,19 +97,15 @@ export function startReader() {
     }
   };
 
-  // 由 Flutter 在决定是否翻页前命中链接，避免一次点击既跳转又翻页。
-  window.linkAt = (x, y) => {
+  // 空串表示本次点击已消费，null 才交还翻页手势。
+  window.readerTap = (x, y) => {
     const link = document.elementFromPoint(x, y)?.closest("a[href]");
-    if (!link) return null;
+    if (!link) return current?.bookmarks.tapHighlight(x, y) ? "" : null;
     const url = new URL(link.getAttribute("href")!, document.baseURI);
     return url.origin === location.origin && url.pathname.startsWith("/book/") ? url.pathname + url.hash : "";
   };
   document.addEventListener("click", event => {
     if ((event.target as Element).closest("a")) event.preventDefault();
-  });
-  document.addEventListener("selectionchange", () => {
-    const mark = current?.bookmarks.selection();
-    send("selection", mark?.content ?? "", mark?.locator ?? null);
   });
   send("load");
 }
