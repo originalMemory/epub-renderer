@@ -30,7 +30,7 @@ declare global {
       quick(): Bookmark | null;
       pageOf(mark: Bookmark): number;
       set(marks: Bookmark[]): void;
-      paint(): void;
+      paint(page: number): boolean;
       dispose(): void;
     };
     quickBookmark: () => Bookmark | null;
@@ -53,9 +53,11 @@ export function startReader() {
     const { id, page } = request;
     latest = id;
     const active = () => latest === id;
+    const ready = (result: ReturnType<Page["go"]>) =>
+      send("ready", id, { ...result, saved: current!.bookmarks.paint(result.page) });
     try {
       if (!("path" in request)) {
-        send("ready", id, current!.go(page));
+        ready(current!.go(page));
         return;
       }
       const { path, dark, style, anchor = "", notes } = request;
@@ -84,7 +86,7 @@ export function startReader() {
         const target = mark ? current.bookmarks.pageOf(mark) : -1;
         result = target < 0 ? { ...result, anchorMissing: true } : current.go(target);
       }
-      send("ready", id, result);
+      ready(result);
     } catch (error) {
       if (active()) send("chapterError", id, String(error));
     }

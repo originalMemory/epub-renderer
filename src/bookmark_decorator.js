@@ -120,8 +120,10 @@ window.createReaderBookmarks = function (root) {
 
   let layer;
   let ranges = [];
-  function paint() {
-    if (!ranges.length && !layer) return;
+  let savedPages = new Set();
+  function paint(page) {
+    const saved = savedPages.has(page);
+    if (!ranges.length) return saved;
     if (!layer) {
       layer = document.createElement('div');
       layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:999';
@@ -132,17 +134,19 @@ window.createReaderBookmarks = function (root) {
       for (const rect of range.getClientRects()) {
         if (rect.right <= 0 || rect.left >= innerWidth || !rect.width) continue;
         const line = document.createElement('div');
-        line.style.cssText = `position:absolute;left:${rect.left}px;top:${rect.bottom - 1}px;width:${rect.width}px;border-bottom:2px solid #309e95`;
+        line.style.cssText = `position:absolute;left:${rect.left}px;top:${rect.top + rect.height * .12}px;width:${rect.width}px;height:${rect.height * .86}px;background:#309e952b;border-bottom:1px solid #278b82bd;border-radius:2px`;
         lines.appendChild(line);
       }
     }
     layer.replaceChildren(lines);
+    return saved;
   }
 
   function set(marks) {
     ranges = marks.filter(m => m.kind === 'highlight').map(locate).filter(Boolean);
-    paint();
+    savedPages = new Set(marks.filter(m => m.kind === 'bookmark').map(pageOf));
+    if (!ranges.length) dispose();
   }
-  function dispose() { layer?.remove(); }
+  function dispose() { layer?.remove(); layer = undefined; }
   return {selection, quick, pageOf, set, paint, dispose};
 };

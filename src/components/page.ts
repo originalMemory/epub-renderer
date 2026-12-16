@@ -126,7 +126,6 @@ export default class Page {
     }
     this.current = next;
     this.element.style.left = `${-next * 100}vw`;
-    this.bookmarks.paint();
     return { page: next, total, length: this.starts[next + 1] - this.starts[next] };
   }
 }
