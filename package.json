@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build && node -e \"require('fs').copyFileSync('src/pageLengths.js','dist/pageLengths.js')\"",
+    "build": "tsc && vite build && node -e \"for(const file of ['pageLengths.js','bookmark_decorator.js']) require('fs').copyFileSync('src/'+file,'dist/'+file)\"",
     "preview": "vite preview"
   },
   "devDependencies": {

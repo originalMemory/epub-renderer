@@ -1,7 +1,3 @@
-import NoteData, { NoteRangeData } from "../models/noteData";
-import getAllNodes from "../utils/getAllNodes";
-import highlightElements from "../utils/highlightElements";
-
 export interface StyleProperties {
   fontSizeMultiplier: number;
   lineHeightMultiplier: number;
@@ -10,20 +6,6 @@ export interface StyleProperties {
   weightMultiplier: number;
   align: string;
   fontFamily: string;
-}
-
-export class OriginalNodeData {
-  constructor(public parts: { node: Node; preLength: number }[]) {}
-
-  getOffsetOfNode(node: Node) {
-    let offset = 0;
-    for (const part of this.parts) {
-      offset += part.preLength;
-      if (part.node === node) return offset;
-      offset += part.node.textContent?.length ?? 0;
-    }
-    throw new Error("选区不属于当前章节");
-  }
 }
 
 function originalStyle(element: HTMLElement) {
@@ -50,20 +32,14 @@ function resourceReady(el: HTMLImageElement | HTMLLinkElement) {
 
 export default class Page {
   readonly element = document.createElement("div");
-  private nodes?: OriginalNodeData[];
-
-  get originalNodesData() {
-    // 书签按章节 DOM 的原始节点序号定位。无选区、无书签时不创建节点索引。
-    return this.nodes ??= getAllNodes(this.element).slice(1)
-      .map(node => new OriginalNodeData([{ node, preLength: 0 }]));
-  }
+  readonly bookmarks = window.createReaderBookmarks(this.element);
   private elements: ReturnType<typeof originalStyle>[] = [];
   private layout = "";
   private current = -1;
   private readingOffset = 0;
   private starts = [0];
 
-  constructor(parent: HTMLElement, readonly path: string, readonly html: string, readonly notesKey: string, notes: NoteData[]) {
+  constructor(parent: HTMLElement, readonly path: string, html: string) {
     const template = document.createElement("template");
     template.innerHTML = html;
     const content = template.content;
@@ -76,22 +52,6 @@ export default class Page {
     this.element.className = "page";
     this.element.appendChild(content);
     parent.replaceChildren(this.element);
-    const selection = window.getSelection()!;
-    selection.removeAllRanges();
-    for (const note of notes) {
-      for (const r of note.ranges) {
-        try {
-          const range = new NoteRangeData(r.startNodeIndex, r.startOffset, r.endNodeIndex, r.endOffset).toRange(this);
-          selection.addRange(range);
-          const color = ["yellow", "green", "blue", "red"][note.color];
-          highlightElements(selection, `__highlight-${color} __highlight-bold`, this.originalNodesData);
-        } catch (error) {
-          console.warn("跳过无效的书签高亮", note.id, error);
-        } finally {
-          selection.removeAllRanges();
-        }
-      }
-    }
   }
 
   async prepare() {
@@ -166,6 +126,7 @@ export default class Page {
     }
     this.current = next;
     this.element.style.left = `${-next * 100}vw`;
+    this.bookmarks.paint();
     return { page: next, total, length: this.starts[next + 1] - this.starts[next] };
   }
 }

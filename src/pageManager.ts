@@ -1,5 +1,12 @@
 import Page, { StyleProperties } from "./components/page";
-import NoteData, { NoteRangeData } from "./models/noteData";
+import "./bookmark_decorator.js";
+
+interface Bookmark {
+  uuid: string;
+  content: string;
+  kind: string;
+  locator: { start: number; prefix: string; suffix: string };
+}
 
 interface Turn {
   id: number;
@@ -9,7 +16,8 @@ interface Turn {
 interface Render extends Turn {
   path: string;
   anchor?: string;
-  notes: NoteData[];
+  notes: Bookmark[];
+  target?: string;
   style: StyleProperties;
   dark: boolean;
   keepPosition: boolean;
@@ -17,6 +25,15 @@ interface Render extends Turn {
 
 declare global {
   interface Window {
+    createReaderBookmarks: (root: HTMLElement) => {
+      selection(): Bookmark | null;
+      quick(): Bookmark | null;
+      pageOf(mark: Bookmark): number;
+      set(marks: Bookmark[]): void;
+      paint(): void;
+      dispose(): void;
+    };
+    quickBookmark: () => Bookmark | null;
     flutter_inappwebview: { callHandler: (event: string, ...args: unknown[]) => void };
     measurePageLengths: (root: HTMLElement, count: number, width: number, origin: number) => number[];
     renderPage: (request: Turn | Render) => void;
@@ -29,6 +46,7 @@ export function startReader() {
   const send = (name: string, ...args: unknown[]) => window.flutter_inappwebview.callHandler(name, ...args);
   let latest = 0;
   let current: Page | undefined;
+  window.quickBookmark = () => current?.bookmarks.quick() ?? null;
   let pending: AbortController | undefined;
 
   window.renderPage = async request => {
@@ -42,27 +60,31 @@ export function startReader() {
       }
       const { path, dark, style, anchor = "", notes } = request;
       document.documentElement.classList.toggle("dark", dark);
-      const notesKey = JSON.stringify(notes);
-      if (current?.path !== path || current.notesKey !== notesKey) {
+      if (current?.path !== path) {
         pending?.abort();
-        let html = current?.html;
-        if (!html || current?.path !== path) {
-          pending = new AbortController();
-          const response = await fetch(path, { signal: pending.signal });
-          if (!response.ok) throw new Error(`章节读取失败 (${response.status})`);
-          html = await response.text();
-          if (!html.trim()) throw new Error("章节内容为空");
-          if (!active()) return;
-        }
+        pending = new AbortController();
+        const response = await fetch(path, { signal: pending.signal });
+        if (!response.ok) throw new Error(`章节读取失败 (${response.status})`);
+        const html = await response.text();
+        if (!html.trim()) throw new Error("章节内容为空");
+        if (!active()) return;
+        current?.bookmarks.dispose();
         current = undefined;
         history.replaceState(null, "", path);
-        const chapter = new Page(app, path, html, notesKey, notes);
+        const chapter = new Page(app, path, html);
         await chapter.prepare();
         if (!active()) return;
         current = chapter;
       }
-      const result = await current.show(page, anchor, style, request.keepPosition, active);
-      if (active() && result) send("ready", id, result);
+      let result = await current.show(page, anchor, style, request.keepPosition, active);
+      if (!active() || !result) return;
+      current.bookmarks.set(notes);
+      if (request.target) {
+        const mark = notes.find(m => m.uuid === request.target);
+        const target = mark ? current.bookmarks.pageOf(mark) : -1;
+        result = target < 0 ? { ...result, anchorMissing: true } : current.go(target);
+      }
+      send("ready", id, result);
     } catch (error) {
       if (active()) send("chapterError", id, String(error));
     }
@@ -79,15 +101,8 @@ export function startReader() {
     if ((event.target as Element).closest("a")) event.preventDefault();
   });
   document.addEventListener("selectionchange", () => {
-    const selection = window.getSelection();
-    if (!current || !selection || !selection.rangeCount || selection.isCollapsed) {
-      send("selection", "", []);
-      return;
-    }
-    const range = selection.getRangeAt(0);
-    if (current.element.contains(range.commonAncestorContainer)) {
-      send("selection", selection.toString(), [NoteRangeData.fromRange(current, range)]);
-    }
+    const mark = current?.bookmarks.selection();
+    send("selection", mark?.content ?? "", mark?.locator ?? null);
   });
   send("load");
 }
