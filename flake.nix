@@ -12,8 +12,7 @@
     in rec {
       devShell = pkgs.mkShell {
         buildInputs = with pkgs; [
-          nodejs-18_x
-          yarn
+          nodejs_24
         ];
       };
     }
