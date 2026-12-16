@@ -9,7 +9,6 @@ interface Bookmark {
 }
 
 interface Turn {
-  id: number;
   page: number;
 }
 
@@ -26,7 +25,7 @@ interface Render extends Turn {
 declare global {
   interface Window {
     installReaderSelection: (getMarks: () => Page["bookmarks"] | undefined, desktop: boolean) => void;
-    createReaderBookmarks: (root: HTMLElement) => {
+    createReaderBookmarks: (root: HTMLElement, pageWidth: () => number) => {
       selection(): Bookmark | null;
       highlightAt(selected: Range): string | undefined;
       tapHighlight(x: number, y: number): boolean;
@@ -39,7 +38,8 @@ declare global {
     quickBookmark: () => Bookmark | null;
     flutter_inappwebview: { callHandler: (event: string, ...args: unknown[]) => void };
     measurePageLengths: (root: HTMLElement, count: number, width: number, origin: number) => number[];
-    renderPage: (request: Turn | Render) => void;
+    renderPage: (request: Turn | Render) => Promise<(ReturnType<Page["go"]> & { saved: boolean }) | undefined>;
+    preloadChapter: (path: string) => void;
     readerTap: (x: number, y: number) => string | null;
   }
 }
@@ -51,39 +51,41 @@ export function startReader() {
   let current: Page | undefined;
   window.installReaderSelection(() => current?.bookmarks, false);
   window.quickBookmark = () => current?.bookmarks.quick() ?? null;
-  let pending: AbortController | undefined;
+  let preload: { path: string; html: Promise<string | undefined> } | undefined;
+  async function readChapter(path: string) {
+    const response = await fetch(path);
+    if (!response.ok) throw new Error(`章节读取失败 (${response.status})`);
+    const html = await response.text();
+    if (!html.trim()) throw new Error("章节内容为空");
+    return html;
+  }
+  window.preloadChapter = path => {
+    if (preload?.path !== path) preload = { path, html: readChapter(path).catch(() => undefined) };
+  };
 
   window.renderPage = async request => {
-    const { id, page } = request;
-    latest = id;
+    const id = ++latest;
+    const page = request.page;
     window.getSelection()?.removeAllRanges();
     const active = () => latest === id;
-    const ready = (result: ReturnType<Page["go"]>) =>
-      send("ready", id, { ...result, saved: current!.bookmarks.paint(result.page) });
-    try {
-      if (!("path" in request)) {
-        ready(current!.go(page));
-        return;
-      }
+    let result;
+    if ("path" in request) {
       const { path, dark, style, anchor = "", notes } = request;
       document.documentElement.classList.toggle("dark", dark);
       if (current?.path !== path) {
-        pending?.abort();
-        pending = new AbortController();
-        const response = await fetch(path, { signal: pending.signal });
-        if (!response.ok) throw new Error(`章节读取失败 (${response.status})`);
-        const html = await response.text();
-        if (!html.trim()) throw new Error("章节内容为空");
+        const cached = preload;
+        preload = undefined;
+        const html = (cached?.path === path ? await cached.html : undefined) ?? await readChapter(path);
         if (!active()) return;
         current?.bookmarks.dispose();
         current = undefined;
         history.replaceState(null, "", path);
-        const chapter = new Page(app, path, html);
-        await chapter.prepare();
+        const chapter = new Page(path, html);
+        await chapter.prepare(app);
         if (!active()) return;
         current = chapter;
       }
-      let result = await current.show(page, anchor, style, request.keepPosition, active);
+      result = await current.show(page, anchor, style, request.keepPosition, active);
       if (!active() || !result) return;
       current.bookmarks.set(notes);
       if (request.target) {
@@ -91,10 +93,11 @@ export function startReader() {
         const target = mark ? current.bookmarks.pageOf(mark) : -1;
         result = target < 0 ? { ...result, anchorMissing: true } : current.go(target);
       }
-      ready(result);
-    } catch (error) {
-      if (active()) send("chapterError", id, String(error));
+    } else {
+      result = current!.go(page);
     }
+    const saved = current!.bookmarks.paint(result.page);
+    return { ...result, saved };
   };
 
   // 空串表示本次点击已消费，null 才交还翻页手势。

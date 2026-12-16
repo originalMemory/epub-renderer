@@ -1,5 +1,5 @@
 // 文字提取、移动和桌面 WebView 都用去空白的 UTF-16 偏移；图片占一个对象替换字符。
-window.createReaderBookmarks = function (root) {
+window.createReaderBookmarks = function (root, pageWidth = () => innerWidth) {
   const compact = text => text.replace(/\s+/g, '');
   let entries, text;
   function index() {
@@ -92,7 +92,7 @@ window.createReaderBookmarks = function (root) {
     const rect = locate(mark)?.range.getClientRects()[0];
     if (!rect) return -1;
     const origin = root === document.body ? -window.scrollX : root.getBoundingClientRect().left;
-    return Math.floor((rect.left - origin) / innerWidth);
+    return Math.floor((rect.left - origin) / pageWidth());
   }
 
   function quick() {
@@ -103,7 +103,7 @@ window.createReaderBookmarks = function (root) {
       else r.selectNodeContents(item.node);
       const rects = r.getClientRects();
       if (!rects.length || rects[rects.length - 1].right <= 0) continue;
-      if (rects[0].left >= innerWidth) return null;
+      if (rects[0].left >= pageWidth()) return null;
       if (item.image) return make(item.start, '\uFFFC');
       const data = item.node.data;
       let lo = 0, hi = data.length;
@@ -144,11 +144,12 @@ window.createReaderBookmarks = function (root) {
       layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:999';
       document.body.appendChild(layer);
     }
+    const width = pageWidth();
     const lines = document.createDocumentFragment();
     visible.length = 0;
     for (const highlight of highlights) {
       for (const rect of textRects(highlight)) {
-        if (rect.right <= 0 || rect.left >= innerWidth || !rect.width) continue;
+        if (rect.right <= 0 || rect.left >= width || !rect.width) continue;
         visible.push({uuid: highlight.uuid, rect});
         const line = document.createElement('div');
         line.style.cssText = `position:absolute;left:${rect.left}px;top:${rect.top + rect.height * .12}px;width:${rect.width}px;height:${rect.height * .86}px;background:#309e952b;border-bottom:1px solid #278b82bd;border-radius:2px`;

@@ -16,9 +16,9 @@ html.dark {
 #app > .page {
   position: absolute;
   top: 0;
-  width: 100vw;
-  height: 100vh;
-  column-width: 100vw;
+  width: 100%;
+  height: 100%;
+  column-count: 1;
   column-gap: 0;
   column-fill: auto;
 }

@@ -32,14 +32,15 @@ function resourceReady(el: HTMLImageElement | HTMLLinkElement) {
 
 export default class Page {
   readonly element = document.createElement("div");
-  readonly bookmarks = window.createReaderBookmarks(this.element);
+  private width = 0;
+  readonly bookmarks = window.createReaderBookmarks(this.element, () => this.width);
   private elements: ReturnType<typeof originalStyle>[] = [];
   private layout = "";
   private current = -1;
   private readingOffset = 0;
   private starts = [0];
 
-  constructor(parent: HTMLElement, readonly path: string, html: string) {
+  constructor(readonly path: string, html: string) {
     const template = document.createElement("template");
     template.innerHTML = html;
     const content = template.content;
@@ -51,19 +52,26 @@ export default class Page {
     }
     this.element.className = "page";
     this.element.appendChild(content);
-    parent.replaceChildren(this.element);
   }
 
-  async prepare() {
+  async prepare(parent: HTMLElement) {
+    // 样式表没有 complete 标志，挂载前就要监听。
     const pending: Promise<void>[] = [];
-    for (const link of this.element.querySelectorAll("link")) {
-      if (!link.sheet) pending.push(resourceReady(link));
+    for (const link of this.element.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"][href]:not([disabled])')) {
+      pending.push(resourceReady(link));
     }
+    parent.replaceChildren(this.element);
     for (const image of this.element.querySelectorAll("img")) {
       image.loading = "eager";
       if (!image.complete) pending.push(resourceReady(image));
     }
-    await Promise.all(pending);
+    if (pending.length) {
+      let timer: number;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = window.setTimeout(() => reject(new Error("章节资源加载超时")), 5000);
+      });
+      await Promise.race([Promise.all(pending), timeout]).finally(() => clearTimeout(timer));
+    }
     if (!this.element.isConnected) return;
     this.elements = Array.from(this.element.querySelectorAll<HTMLElement>("*:not(style,link,title)"), originalStyle);
   }
@@ -88,18 +96,19 @@ export default class Page {
   }
 
   async show(page: number, anchor: string, style: StyleProperties, keepPosition: boolean, active: () => boolean) {
-    const layout = JSON.stringify([innerWidth, innerHeight, style]);
+    // innerWidth 会取整，分栏和翻页必须共用实际栏宽，否则偏差会逐页累积。
+    const { width, height } = this.element.getBoundingClientRect();
+    const layout = JSON.stringify([width, height, style]);
     if (layout !== this.layout) {
       this.layout = "";
-      this.element.style.columnWidth = this.element.style.width = innerWidth + "px";
-      this.element.style.height = innerHeight + "px";
+      this.width = width;
       this.applyStyle(style);
       this.element.style.left = "0";
       void this.element.offsetWidth;
       await document.fonts.ready;
       if (!active()) return;
-      const count = Math.max(1, Math.round(this.element.scrollWidth / innerWidth));
-      const lengths = window.measurePageLengths(this.element, count, innerWidth, 0);
+      const count = Math.max(1, Math.round(this.element.scrollWidth / width));
+      const lengths = window.measurePageLengths(this.element, count, width, 0);
       this.starts = [0];
       for (const length of lengths) this.starts.push(this.starts[this.starts.length - 1] + length);
       this.layout = layout;
@@ -113,7 +122,7 @@ export default class Page {
       const el = this.element.querySelector(`#${CSS.escape(anchor)}, a[name="${CSS.escape(anchor)}"]`);
       const rect = el?.getClientRects()[0];
       if (!rect) return { ...this.go(page), anchorMissing: true };
-      page = Math.floor((rect.left - this.element.getBoundingClientRect().left) / innerWidth);
+      page = Math.floor((rect.left - this.element.getBoundingClientRect().left) / width);
     }
     return this.go(page, keepPosition);
   }
@@ -125,7 +134,7 @@ export default class Page {
       this.readingOffset = this.starts[next];
     }
     this.current = next;
-    this.element.style.left = `${-next * 100}vw`;
+    this.element.style.left = `${-next * this.width}px`;
     return { page: next, total, length: this.starts[next + 1] - this.starts[next] };
   }
 }
