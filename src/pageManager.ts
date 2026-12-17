@@ -14,6 +14,7 @@ interface Turn {
 
 interface Render extends Turn {
   columns: 1 | 2;
+  columnGap?: number;
   path: string;
   anchor?: string;
   notes: Bookmark[];
@@ -88,7 +89,7 @@ export function startReader() {
         if (!active()) return;
         current = chapter;
       }
-      result = await current.show(page, anchor, style, request.columns, request.keepPosition, active);
+      result = await current.show(page, anchor, style, request.columns, request.columnGap ?? 0, request.keepPosition, active);
       if (!active() || !result) return;
       current.bookmarks.set(notes);
       if (request.target) {

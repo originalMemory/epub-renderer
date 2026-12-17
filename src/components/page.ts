@@ -95,21 +95,24 @@ export default class Page {
     }
   }
 
-  async show(page: number, anchor: string, style: StyleProperties, columns: 1 | 2, keepPosition: boolean, active: () => boolean) {
+  async show(page: number, anchor: string, style: StyleProperties, columns: 1 | 2, gap: number, keepPosition: boolean, active: () => boolean) {
     // innerWidth 会取整，分栏和翻页必须共用实际栏宽，否则偏差会逐页累积。
-    const { width, height } = this.element.getBoundingClientRect();
-    const layout = JSON.stringify([width, height, style, columns]);
+    const { width: viewport, height } = this.element.getBoundingClientRect();
+    // 相邻两屏之间也有一个栏间距，翻页、锚点和字数统计共用这个步长。
+    const width = viewport + gap;
+    const layout = JSON.stringify([width, height, style, columns, gap]);
     if (layout !== this.layout) {
       this.layout = "";
       this.width = width;
-      this.element.style.setProperty("--columns", String(columns));
+      this.element.classList.toggle("spread", columns === 2);
+      this.element.style.setProperty("--gap", `${gap}px`);
       this.applyStyle(style);
       this.element.style.left = "0";
       void this.element.offsetWidth;
       await document.fonts.ready;
       if (!active()) return;
       // 双栏末屏可能只有左栏，先消除 scrollWidth 的整数舍入，再按整屏向上取整。
-      const columnCount = Math.round(this.element.scrollWidth * columns / width);
+      const columnCount = Math.round((this.element.scrollWidth + gap) * columns / width);
       const count = Math.max(1, Math.ceil(columnCount / columns));
       const lengths = window.measurePageLengths(this.element, count, width, 0);
       this.starts = [0];

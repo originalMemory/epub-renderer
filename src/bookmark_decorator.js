@@ -103,7 +103,7 @@ window.createReaderBookmarks = function (root, pageWidth = () => innerWidth) {
       else r.selectNodeContents(item.node);
       const rects = r.getClientRects();
       if (!rects.length || rects[rects.length - 1].right <= 0) continue;
-      if (rects[0].left >= pageWidth()) return null;
+      if (rects[0].left >= innerWidth) return null;
       if (item.image) return make(item.start, '\uFFFC');
       const data = item.node.data;
       let lo = 0, hi = data.length;
@@ -144,7 +144,7 @@ window.createReaderBookmarks = function (root, pageWidth = () => innerWidth) {
       layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:999';
       document.body.appendChild(layer);
     }
-    const width = pageWidth();
+    const width = innerWidth;
     const lines = document.createDocumentFragment();
     visible.length = 0;
     for (const highlight of highlights) {

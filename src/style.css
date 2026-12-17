@@ -18,7 +18,7 @@ html.dark {
   top: 0;
   width: 100%;
   height: 100%;
-  column-count: var(--columns, 1);
+  column-count: 1;
   column-gap: 0;
   column-fill: auto;
 }
@@ -34,13 +34,17 @@ a:visited {
   word-wrap: break-word !important;
 }
 
-/* 左右内边距各为半个栏间距，跨两栏正好移动一个视口。 */
 html.desktop { font-size: 20px; }
 html.desktop #app > .page {
-  --gutter: max(18px, calc(5.2vw / var(--columns, 1)));
+  --gutter: max(18px, 5.2vw);
   box-sizing: border-box;
   padding-inline: var(--gutter);
   column-gap: calc(2 * var(--gutter));
   color: #263b39;
+}
+html.desktop #app > .page.spread {
+  padding-inline: 0;
+  column-count: 2;
+  column-gap: var(--gap);
 }
 html.desktop.dark #app > .page { color: #171f24; }
