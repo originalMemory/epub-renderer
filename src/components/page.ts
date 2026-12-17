@@ -95,7 +95,7 @@ export default class Page {
     }
   }
 
-  async show(page: number, anchor: string, style: StyleProperties, columns: 1 | 2, gap: number, keepPosition: boolean, active: () => boolean) {
+  async show(page: number, previousTotal: number, anchor: string, style: StyleProperties, columns: 1 | 2, gap: number, keepPosition: boolean, active: () => boolean) {
     // innerWidth 会取整，分栏和翻页必须共用实际栏宽，否则偏差会逐页累积。
     const { width: viewport, height } = this.element.getBoundingClientRect();
     // 相邻两屏之间也有一个栏间距，翻页、锚点和字数统计共用这个步长。
@@ -122,6 +122,8 @@ export default class Page {
       if (keepPosition && this.readingOffset > 0) {
         page = count - 1;
         while (page > 0 && this.starts[page] > this.readingOffset) page--;
+      } else if (this.current < 0 && previousTotal > 0) {
+        page = Math.floor((page + 0.5) * count / previousTotal);
       }
     }
     if (anchor) {
