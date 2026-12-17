@@ -1,6 +1,6 @@
 # EPUB 网页渲染器
 
-使用 Node.js 24，执行 `npm ci` 和 `npm run build`，只需将 `dist/index.html` 复制到 Flutter 项目的 `assets/`。桌面端通过 `?desktop` 启用键鼠交互，完整渲染请求里的 `columns` 决定一屏显示一栏还是两栏。双栏时 `columnGap` 指定中缝的像素宽度，外侧留白由 Flutter 控制。
+使用 Node.js 24，执行 `npm ci` 和 `npm run build`，只需将 `dist/index.html` 复制到 Flutter 项目的 `assets/`。桌面端通过 `?desktop` 启用键鼠交互，完整渲染请求用 `book` 启用桌面和平板共用的书页样式， `columns` 决定一屏显示一栏还是两栏。双栏时 `columnGap` 指定中缝的像素宽度，外侧留白由 Flutter 控制。
 
 桌面和移动端均只保留一个 WebView。收到 `load` 后，Flutter 等待 `window.renderPage(request)` 返回实际页码、总页数、当前页 UTF-16 长度 `length` 和书签状态 `saved`。页码从 0 开始，负数表示末页。同章普通翻页只传 `page`，同章截图预取和恢复额外传 `keepPosition: true` 保留重排定位，跨章和重排传完整请求。过期请求的结果会被丢弃，锚点未找到时返回 `anchorMissing`。在章首或章末调用 `window.preloadChapter(path)` 只预取一章 HTML，不创建第二套 DOM。
 

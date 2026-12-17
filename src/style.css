@@ -34,17 +34,17 @@ a:visited {
   word-wrap: break-word !important;
 }
 
-html.desktop { font-size: 20px; }
-html.desktop #app > .page {
+html.book { font-size: 20px; }
+html.book #app > .page {
   --gutter: max(18px, 5.2vw);
   box-sizing: border-box;
   padding-inline: var(--gutter);
   column-gap: calc(2 * var(--gutter));
   color: #263b39;
 }
-html.desktop #app > .page.spread {
+html.book #app > .page.spread {
   padding-inline: 0;
   column-count: 2;
   column-gap: var(--gap);
 }
-html.desktop.dark #app > .page { color: #171f24; }
+html.book.dark #app > .page { color: #171f24; }

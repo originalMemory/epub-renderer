@@ -14,6 +14,7 @@ interface Turn {
 }
 
 interface Render extends Turn {
+  book: boolean;
   columns: 1 | 2;
   columnGap?: number;
   path: string;
@@ -53,7 +54,6 @@ export function startReader() {
   let latest = 0;
   let current: Page | undefined;
   const desktop = new URLSearchParams(location.search).has("desktop");
-  document.documentElement.classList.toggle("desktop", desktop);
   window.installReaderSelection(() => current?.bookmarks, desktop);
   window.quickBookmark = () => current?.bookmarks.quick() ?? null;
   let preload: { path: string; html: Promise<string | undefined> } | undefined;
@@ -68,6 +68,13 @@ export function startReader() {
     if (preload?.path !== path) preload = { path, html: readChapter(path).catch(() => undefined) };
   };
 
+  // 旋转时 WebView 的实际视口可能晚于 Flutter 布局更新。
+  let measuredViewport = "";
+  const viewport = () => `${innerWidth}x${innerHeight}`;
+  window.addEventListener("resize", () => {
+    if (measuredViewport && measuredViewport !== viewport()) send("resize");
+  });
+
   window.renderPage = async request => {
     const id = ++latest;
     const page = request.page;
@@ -76,6 +83,7 @@ export function startReader() {
     let result;
     if ("path" in request) {
       const { path, dark, style, anchor = "", notes } = request;
+      document.documentElement.classList.toggle("book", request.book);
       document.documentElement.classList.toggle("dark", dark);
       if (current?.path !== path) {
         const cached = preload;
@@ -90,6 +98,7 @@ export function startReader() {
         if (!active()) return;
         current = chapter;
       }
+      measuredViewport = viewport();
       result = await current.show(page, anchor, style, request.columns, request.columnGap ?? 0, request.keepPosition, active);
       if (!active() || !result) return;
       current.bookmarks.set(notes);
