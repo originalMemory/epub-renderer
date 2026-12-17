@@ -10,6 +10,7 @@ interface Bookmark {
 
 interface Turn {
   page: number;
+  keepPosition?: boolean;
 }
 
 interface Render extends Turn {
@@ -98,7 +99,7 @@ export function startReader() {
         result = target < 0 ? { ...result, anchorMissing: true } : current.go(target);
       }
     } else {
-      result = current!.go(page);
+      result = current!.go(page, request.keepPosition);
     }
     const saved = current!.bookmarks.paint(result.page);
     return { ...result, saved };
