@@ -197,16 +197,16 @@ window.installReaderSelection = function (getMarks, desktop) {
   const send = (name, ...args) => window.flutter_inappwebview.callHandler(name, ...args);
   const selected = () => !window.getSelection().isCollapsed;
   let active = false, pending;
-  function menu(event) {
+  function menu() {
     const selection = window.getSelection();
     if (!selection.rangeCount || selection.isCollapsed) return;
     const range = selection.getRangeAt(0);
     const plain = selection.toString().trim();
     if (!plain) return;
     const rect = range.getBoundingClientRect();
-    const x = event ? event.clientX : Math.max(0, Math.min(innerWidth, rect.left + rect.width / 2));
-    const top = event ? event.clientY : Math.max(0, rect.top);
-    const bottom = event ? top : Math.min(innerHeight, rect.bottom);
+    const x = Math.max(0, Math.min(innerWidth, rect.left + rect.width / 2));
+    const top = Math.max(0, rect.top);
+    const bottom = Math.min(innerHeight, rect.bottom);
     const containsImage = range.cloneContents().querySelector('img') !== null;
     send('readerMenu', {x, top, bottom, plain, containsImage,
       uuid: getMarks().highlightAt(range)});
@@ -230,12 +230,15 @@ window.installReaderSelection = function (getMarks, desktop) {
   document.addEventListener('contextmenu', event => {
     if (!selected()) return;
     event.preventDefault();
-    if (desktop) menu(event);
+    if (desktop) menu();
   });
   if (!desktop) return;
+  document.addEventListener('mouseup', event => {
+    if (event.button === 0) menu();
+  });
   const editable = target => target.isContentEditable || target.closest('textarea,input');
   document.addEventListener('keydown', event => {
-    if (editable(event.target) || !['ArrowLeft', 'ArrowRight', 'Escape'].includes(event.key)) return;
+    if (editable(event.target) || !['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Escape'].includes(event.key)) return;
     if (selected()) {
       if (event.key === 'Escape') window.getSelection().removeAllRanges();
       return;
@@ -248,9 +251,10 @@ window.installReaderSelection = function (getMarks, desktop) {
     down = event.button === 0 && !selected() && !editable(event.target) ? event : null;
   });
   document.addEventListener('click', event => {
-    if (!down || selected() || event.target.closest('a[href]') || event.timeStamp - down.timeStamp > 300) return;
+    if (!down || selected() || event.timeStamp - down.timeStamp > 300) return;
     if (Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) <= 5) {
-      if (!getMarks().tapHighlight(event.clientX, event.clientY)) send('onMouseClick', event.clientX, event.clientY);
+      const href = window.readerTap(event.clientX, event.clientY);
+      if (href !== '') send('onMouseClick', href);
     }
   });
 };

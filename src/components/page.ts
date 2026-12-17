@@ -95,19 +95,22 @@ export default class Page {
     }
   }
 
-  async show(page: number, anchor: string, style: StyleProperties, keepPosition: boolean, active: () => boolean) {
+  async show(page: number, anchor: string, style: StyleProperties, columns: 1 | 2, keepPosition: boolean, active: () => boolean) {
     // innerWidth 会取整，分栏和翻页必须共用实际栏宽，否则偏差会逐页累积。
     const { width, height } = this.element.getBoundingClientRect();
-    const layout = JSON.stringify([width, height, style]);
+    const layout = JSON.stringify([width, height, style, columns]);
     if (layout !== this.layout) {
       this.layout = "";
       this.width = width;
+      this.element.style.setProperty("--columns", String(columns));
       this.applyStyle(style);
       this.element.style.left = "0";
       void this.element.offsetWidth;
       await document.fonts.ready;
       if (!active()) return;
-      const count = Math.max(1, Math.round(this.element.scrollWidth / width));
+      // 双栏末屏可能只有左栏，先消除 scrollWidth 的整数舍入，再按整屏向上取整。
+      const columnCount = Math.round(this.element.scrollWidth * columns / width);
+      const count = Math.max(1, Math.ceil(columnCount / columns));
       const lengths = window.measurePageLengths(this.element, count, width, 0);
       this.starts = [0];
       for (const length of lengths) this.starts.push(this.starts[this.starts.length - 1] + length);

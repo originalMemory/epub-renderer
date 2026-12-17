@@ -13,6 +13,7 @@ interface Turn {
 }
 
 interface Render extends Turn {
+  columns: 1 | 2;
   path: string;
   anchor?: string;
   notes: Bookmark[];
@@ -49,7 +50,9 @@ export function startReader() {
   const send = (name: string, ...args: unknown[]) => window.flutter_inappwebview.callHandler(name, ...args);
   let latest = 0;
   let current: Page | undefined;
-  window.installReaderSelection(() => current?.bookmarks, false);
+  const desktop = new URLSearchParams(location.search).has("desktop");
+  document.documentElement.classList.toggle("desktop", desktop);
+  window.installReaderSelection(() => current?.bookmarks, desktop);
   window.quickBookmark = () => current?.bookmarks.quick() ?? null;
   let preload: { path: string; html: Promise<string | undefined> } | undefined;
   async function readChapter(path: string) {
@@ -85,7 +88,7 @@ export function startReader() {
         if (!active()) return;
         current = chapter;
       }
-      result = await current.show(page, anchor, style, request.keepPosition, active);
+      result = await current.show(page, anchor, style, request.columns, request.keepPosition, active);
       if (!active() || !result) return;
       current.bookmarks.set(notes);
       if (request.target) {
