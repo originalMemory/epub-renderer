@@ -18,7 +18,8 @@ html.dark {
   top: 0;
   width: 100%;
   height: 100%;
-  column-count: 1;
+  /* iOS 18 仅设 column-count: 1 时会向下溢出，指定栏宽才能横向分页。 */
+  column-width: 100vw;
   column-gap: 0;
   column-fill: auto;
 }
@@ -44,7 +45,7 @@ html.book #app > .page {
 }
 html.book #app > .page.spread {
   padding-inline: 0;
-  column-count: 2;
+  columns: 2;
   column-gap: var(--gap);
 }
 html.book.dark #app > .page { color: #171f24; }
