@@ -88,6 +88,11 @@ window.createReaderBookmarks = function (root, pageWidth = () => innerWidth) {
     return {range, first, last};
   }
 
+  function closedDetail(mark) {
+    const end = locate(mark)?.range.endContainer.parentElement;
+    return end && !end.closest('summary') ? end.closest('details:not([open])') : null;
+  }
+
   function pageOf(mark) {
     const rect = locate(mark)?.range.getClientRects()[0];
     if (!rect) return -1;
@@ -189,7 +194,7 @@ window.createReaderBookmarks = function (root, pageWidth = () => innerWidth) {
       range.compareBoundaryPoints(Range.START_TO_START, selected) <= 0 &&
       range.compareBoundaryPoints(Range.END_TO_END, selected) >= 0)?.uuid;
   }
-  return {selection, quick, pageOf, set, paint, dispose, highlightAt, tapHighlight};
+  return {selection, quick, closedDetail, pageOf, set, paint, dispose, highlightAt, tapHighlight};
 };
 
 // 拖动时只上报选区状态。菜单稳定后读取可见文本，用户点击划线才构造定位信息。
@@ -207,9 +212,12 @@ window.installReaderSelection = function (getMarks, desktop) {
     const x = Math.max(0, Math.min(innerWidth, rect.left + rect.width / 2));
     const top = Math.max(0, rect.top);
     const bottom = Math.min(innerHeight, rect.bottom);
-    const containsImage = range.cloneContents().querySelector('img') !== null;
-    send('readerMenu', {x, top, bottom, plain, containsImage,
-      uuid: getMarks().highlightAt(range)});
+    const fragment = range.cloneContents();
+    const containsImage = fragment.querySelector('img') !== null;
+    const crossesFold = Array.from(fragment.querySelectorAll('details:not([open])')).some(details =>
+      Array.from(details.childNodes).some(child => child.nodeName !== 'SUMMARY' && child.textContent.trim()));
+    send('readerMenu', {x, top, bottom, plain, containsImage, crossesFold,
+      uuid: crossesFold ? null : getMarks().highlightAt(range)});
   }
   window.takeReaderHighlight = () => {
     const mark = getMarks().selection();

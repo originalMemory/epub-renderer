@@ -20,6 +20,7 @@ interface Render extends Turn {
   columnGap?: number;
   path: string;
   anchor?: string;
+  initialAnchor?: string;
   returnOffset?: number;
   notes: Bookmark[];
   target?: string;
@@ -36,6 +37,7 @@ declare global {
       highlightAt(selected: Range): string | undefined;
       tapHighlight(x: number, y: number): boolean;
       quick(): Bookmark | null;
+      closedDetail(mark: Bookmark): HTMLDetailsElement | null;
       pageOf(mark: Bookmark): number;
       set(marks: Bookmark[]): void;
       paint(page: number): boolean;
@@ -44,7 +46,7 @@ declare global {
     quickBookmark: () => Bookmark | null;
     flutter_inappwebview: { callHandler: (event: string, ...args: unknown[]) => void };
     measurePageLengths: (root: HTMLElement, count: number, width: number, origin: number) => number[];
-    renderPage: (request: Turn | Render) => Promise<(ReturnType<Page["go"]> & { saved: boolean }) | { link: "note" | "missing" } | undefined>;
+    renderPage: (request: Turn | Render) => Promise<(ReturnType<Page["go"]> & { saved: boolean; glossaries?: string[] }) | { link: "note" | "missing" } | undefined>;
     preloadChapter: (path: string) => void;
     readerTap: (x: number, y: number) => string | null;
   }
@@ -53,6 +55,7 @@ declare global {
 export function startReader() {
   const app = document.getElementById("app")!;
   const send = (name: string, ...args: unknown[]) => window.flutter_inappwebview.callHandler(name, ...args);
+  const glossref = 'a[epub\\:type~="glossref"], a[role="doc-glossref"]';
   let latest = 0;
   let current: Page | undefined;
   const desktop = new URLSearchParams(location.search).has("desktop");
@@ -83,6 +86,7 @@ export function startReader() {
     window.getSelection()?.removeAllRanges();
     const active = () => latest === id;
     let result;
+    let glossaries: string[] | undefined;
     if ("path" in request) {
       const { path, dark, style, notes } = request;
       document.documentElement.classList.toggle("book", request.book);
@@ -94,12 +98,14 @@ export function startReader() {
         const html = (cached?.path === path ? await cached.html : undefined) ?? await readChapter(path);
         if (!active()) return;
         chapter = new Page(path, html);
+        const refs = chapter.element.querySelectorAll(glossref);
+        if (refs.length) glossaries = [...new Set(Array.from(refs, a => (a.getAttribute("href") ?? "").split("#")[0]))];
       }
       // 链接目标先在未挂载的章节里查找。注释和失效链接不替换当前页。
-      const anchor = request.anchor === chapter.bodyId ? "" : request.anchor;
+      const anchor = request.anchor === chapter.bodyId ? "" : request.anchor ?? request.initialAnchor;
       const target = anchor ? chapter.element.querySelector(`#${CSS.escape(anchor)}, a[name="${CSS.escape(anchor)}"]`) : null;
-      if (anchor && !target) return { link: "missing" };
-      if (target?.matches('[epub\\:type~="footnote"],[epub\\:type~="endnote"],[role="doc-footnote"],[role="doc-endnote"]')) {
+      if (request.anchor && anchor && !target) return { link: "missing" };
+      if (request.anchor && target?.matches('[epub\\:type~="footnote"],[epub\\:type~="endnote"],[role="doc-footnote"],[role="doc-endnote"]')) {
         return { link: "note" };
       }
       const previous = target && chapter !== current ? current : undefined;
@@ -109,6 +115,11 @@ export function startReader() {
         history.replaceState(null, "", path);
         await chapter.prepare(app);
         if (!active()) return;
+      }
+      const mark = request.target ? notes.find(m => m.uuid === request.target) : undefined;
+      if (mark) {
+        const details = chapter.bookmarks.closedDetail(mark);
+        if (details) chapter.toggleDetail(details);
       }
       measuredViewport = viewport();
       result = await chapter.show(
@@ -128,7 +139,6 @@ export function startReader() {
       current = chapter;
       current.bookmarks.set(notes);
       if (request.target) {
-        const mark = notes.find(m => m.uuid === request.target);
         const target = mark ? current.bookmarks.pageOf(mark) : -1;
         result = target < 0 ? { ...result, anchorMissing: true } : current.go(target);
       }
@@ -136,18 +146,32 @@ export function startReader() {
       result = current!.go(page, request.keepPosition);
     }
     const saved = current!.repaint();
-    return { ...result, saved };
+    return { ...result, saved, glossaries };
   };
 
   // 空串表示本次点击已消费，null 才交还翻页手势。
   window.readerTap = (x, y) => {
-    const link = document.elementFromPoint(x, y)?.closest("a[href]");
-    if (!link) return current?.bookmarks.tapHighlight(x, y) ? "" : null;
+    const target = document.elementFromPoint(x, y);
+    const link = target?.closest("a[href]");
+    if (!link) {
+      if (current?.bookmarks.tapHighlight(x, y)) return "";
+      const details = target?.closest("details > summary")?.parentElement;
+      if (details instanceof HTMLDetailsElement) {
+        current!.toggleDetail(details);
+        return "details";
+      }
+      const image = target?.closest<HTMLImageElement>("img[src]");
+      if (image?.closest('[epub\\:type~="glossary"],[role="doc-glossary"],[epub\\:type~="titlepage"]')) {
+        return JSON.stringify({ href: image.getAttribute("src"), note: false, glossary: false });
+      }
+      return null;
+    }
     const note = link.matches('[epub\\:type~="noteref"],[role="doc-noteref"]');
-    return JSON.stringify({ href: link.getAttribute("href")!.trim(), note });
+    const glossary = link.matches(glossref);
+    return JSON.stringify({ href: link.getAttribute("href")!.trim(), note, glossary });
   };
   document.addEventListener("click", event => {
-    if ((event.target as Element).closest("a")) event.preventDefault();
+    if ((event.target as Element).closest("a, details > summary")) event.preventDefault();
   });
   send("load");
 }

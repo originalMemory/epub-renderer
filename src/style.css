@@ -31,6 +31,12 @@ a:visited {
   color: #2c8dc2 !important;
 }
 
+a[epub\:type~="glossref"], a[role="doc-glossref"] {
+  color: #814410 !important;
+  text-decoration: underline dotted !important;
+  text-underline-offset: .16em;
+}
+
 * {
   word-wrap: break-word !important;
 }
@@ -49,3 +55,26 @@ html.book #app > .page.spread {
   column-gap: var(--gap);
 }
 html.book.dark #app > .page { color: #171f24; }
+
+:is([epub\:type~="glossary"], [role="doc-glossary"], [epub\:type~="titlepage"]) :is(h1, figure, dt) {
+  text-align: center;
+  text-indent: 0;
+  margin: .45em 0;
+}
+:is([epub\:type~="glossary"], [role="doc-glossary"], [epub\:type~="titlepage"]) img {
+  max-height: 39vh !important;
+  max-width: 100%;
+  border-radius: 12px;
+  cursor: zoom-in;
+}
+:is([epub\:type~="glossary"], [role="doc-glossary"]) {
+  & img { max-height: 31vh !important; }
+  & dt { break-after: avoid; color: #11685e; font-weight: 700; font-size: 1.28em; }
+  & dt + dt { margin-top: -.35em; font-size: .9em; font-weight: 500; letter-spacing: .1em; }
+  & dd { margin: 0 0 1.4em; padding: 0 0 .8em; border-bottom: 1px solid #17675b40; }
+  & dd p { text-indent: 0; margin: .36em 0; }
+  & dd strong, & dd b { color: #11685e; }
+  & summary { color: #11685e; background: #12655714; border-radius: .5em; padding: .38em .65em; font-weight: 600; cursor: pointer; }
+  & details { font-size: .94em; }
+  & details p { margin: .45em 0; }
+}

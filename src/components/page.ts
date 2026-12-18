@@ -31,10 +31,10 @@ function resourceReady(el: HTMLImageElement | HTMLLinkElement) {
 }
 
 export default class Page {
-  readonly element = document.createElement("div");
+  readonly element: HTMLDivElement;
   readonly bodyId: string;
   private width = 0;
-  readonly bookmarks = window.createReaderBookmarks(this.element, () => this.width);
+  readonly bookmarks;
   private elements: ReturnType<typeof originalStyle>[] = [];
   private layout = "";
   private current = -1;
@@ -52,10 +52,22 @@ export default class Page {
         if (name.startsWith("on")) el.removeAttribute(name);
       }
     }
+    // 挂载前留在独立文档中，避免 WebKit 按上一章的地址提前加载相对路径图片。
+    this.element = content.createElement("div");
+    this.bookmarks = window.createReaderBookmarks(this.element, () => this.width);
     this.element.className = "page";
+    for (const name of ["epub:type", "role"]) {
+      const value = content.body.getAttribute(name);
+      if (value) this.element.setAttribute(name, value);
+    }
     for (const section of [content.head, content.body]) {
       while (section.firstChild) this.element.appendChild(section.firstChild);
     }
+  }
+
+  toggleDetail(details: HTMLDetailsElement) {
+    details.open = !details.open;
+    this.layout = "";
   }
 
   async prepare(parent: HTMLElement) {
