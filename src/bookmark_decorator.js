@@ -253,8 +253,8 @@ window.installReaderSelection = function (getMarks, desktop) {
   document.addEventListener('click', event => {
     if (!down || selected() || event.timeStamp - down.timeStamp > 300) return;
     if (Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) <= 5) {
-      const href = window.readerTap(event.clientX, event.clientY);
-      if (href !== '') send('onMouseClick', href);
+      const payload = window.readerTap(event.clientX, event.clientY);
+      if (payload !== '') send('onMouseClick', payload);
     }
   });
 };

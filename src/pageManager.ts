@@ -20,6 +20,7 @@ interface Render extends Turn {
   columnGap?: number;
   path: string;
   anchor?: string;
+  returnOffset?: number;
   notes: Bookmark[];
   target?: string;
   style: StyleProperties;
@@ -43,7 +44,7 @@ declare global {
     quickBookmark: () => Bookmark | null;
     flutter_inappwebview: { callHandler: (event: string, ...args: unknown[]) => void };
     measurePageLengths: (root: HTMLElement, count: number, width: number, origin: number) => number[];
-    renderPage: (request: Turn | Render) => Promise<(ReturnType<Page["go"]> & { saved: boolean }) | undefined>;
+    renderPage: (request: Turn | Render) => Promise<(ReturnType<Page["go"]> & { saved: boolean }) | { link: "note" | "missing" } | undefined>;
     preloadChapter: (path: string) => void;
     readerTap: (x: number, y: number) => string | null;
   }
@@ -83,25 +84,48 @@ export function startReader() {
     const active = () => latest === id;
     let result;
     if ("path" in request) {
-      const { path, dark, style, anchor = "", notes } = request;
+      const { path, dark, style, notes } = request;
       document.documentElement.classList.toggle("book", request.book);
       document.documentElement.classList.toggle("dark", dark);
-      if (current?.path !== path) {
+      let chapter = current;
+      if (!chapter || chapter.path !== path) {
         const cached = preload;
         preload = undefined;
         const html = (cached?.path === path ? await cached.html : undefined) ?? await readChapter(path);
         if (!active()) return;
+        chapter = new Page(path, html);
+      }
+      // 链接目标先在未挂载的章节里查找。注释和失效链接不替换当前页。
+      const anchor = request.anchor === chapter.bodyId ? "" : request.anchor;
+      const target = anchor ? chapter.element.querySelector(`#${CSS.escape(anchor)}, a[name="${CSS.escape(anchor)}"]`) : null;
+      if (anchor && !target) return { link: "missing" };
+      if (target?.matches('[epub\\:type~="footnote"],[epub\\:type~="endnote"],[role="doc-footnote"],[role="doc-endnote"]')) {
+        return { link: "note" };
+      }
+      const previous = target && chapter !== current ? current : undefined;
+      if (chapter !== current) {
         current?.bookmarks.dispose();
         current = undefined;
         history.replaceState(null, "", path);
-        const chapter = new Page(path, html);
         await chapter.prepare(app);
         if (!active()) return;
-        current = chapter;
       }
       measuredViewport = viewport();
-      result = await current.show(page, request.previousTotal, anchor, style, request.columns, request.columnGap ?? 0, request.keepPosition, active);
+      result = await chapter.show(
+        page, request.previousTotal, target, style, request.columns,
+        request.columnGap ?? 0, request.keepPosition, active, request.returnOffset,
+      );
       if (!active() || !result) return;
+      if ("anchorMissing" in result) {
+        if (previous) {
+          current = previous;
+          history.replaceState(null, "", current.path);
+          app.replaceChildren(current.element);
+          current.repaint();
+        }
+        return { link: "missing" };
+      }
+      current = chapter;
       current.bookmarks.set(notes);
       if (request.target) {
         const mark = notes.find(m => m.uuid === request.target);
@@ -111,7 +135,7 @@ export function startReader() {
     } else {
       result = current!.go(page, request.keepPosition);
     }
-    const saved = current!.bookmarks.paint(result.page);
+    const saved = current!.repaint();
     return { ...result, saved };
   };
 
@@ -119,8 +143,8 @@ export function startReader() {
   window.readerTap = (x, y) => {
     const link = document.elementFromPoint(x, y)?.closest("a[href]");
     if (!link) return current?.bookmarks.tapHighlight(x, y) ? "" : null;
-    const url = new URL(link.getAttribute("href")!, document.baseURI);
-    return url.origin === location.origin && url.pathname.startsWith("/book/") ? url.pathname + url.hash : "";
+    const note = link.matches('[epub\\:type~="noteref"],[role="doc-noteref"]');
+    return JSON.stringify({ href: link.getAttribute("href")!.trim(), note });
   };
   document.addEventListener("click", event => {
     if ((event.target as Element).closest("a")) event.preventDefault();

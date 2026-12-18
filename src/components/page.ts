@@ -32,6 +32,7 @@ function resourceReady(el: HTMLImageElement | HTMLLinkElement) {
 
 export default class Page {
   readonly element = document.createElement("div");
+  readonly bodyId: string;
   private width = 0;
   readonly bookmarks = window.createReaderBookmarks(this.element, () => this.width);
   private elements: ReturnType<typeof originalStyle>[] = [];
@@ -41,9 +42,10 @@ export default class Page {
   private starts = [0];
 
   constructor(readonly path: string, html: string) {
-    const template = document.createElement("template");
-    template.innerHTML = html;
-    const content = template.content;
+    // 按完整文档解析，保留指向 <body id="…"> 的章首链接。
+    const content = document.implementation.createHTMLDocument();
+    content.documentElement.innerHTML = html;
+    this.bodyId = content.body.id;
     content.querySelectorAll("script,iframe,object,embed,base,meta,link:not([rel~=stylesheet])").forEach(el => el.remove());
     for (const el of content.querySelectorAll("*")) {
       for (const name of el.getAttributeNames()) {
@@ -51,7 +53,9 @@ export default class Page {
       }
     }
     this.element.className = "page";
-    this.element.appendChild(content);
+    for (const section of [content.head, content.body]) {
+      while (section.firstChild) this.element.appendChild(section.firstChild);
+    }
   }
 
   async prepare(parent: HTMLElement) {
@@ -95,7 +99,7 @@ export default class Page {
     }
   }
 
-  async show(page: number, previousTotal: number, anchor: string, style: StyleProperties, columns: 1 | 2, gap: number, keepPosition: boolean, active: () => boolean) {
+  async show(page: number, previousTotal: number, anchor: Element | null, style: StyleProperties, columns: 1 | 2, gap: number, keepPosition: boolean, active: () => boolean, returnOffset?: number) {
     // innerWidth 会取整，分栏和翻页必须共用实际栏宽，否则偏差会逐页累积。
     const { width: viewport, height } = this.element.getBoundingClientRect();
     // 相邻两屏之间也有一个栏间距，翻页、锚点和字数统计共用这个步长。
@@ -118,21 +122,28 @@ export default class Page {
       this.starts = [0];
       for (const length of lengths) this.starts.push(this.starts[this.starts.length - 1] + length);
       this.layout = layout;
-      // 连续重排始终使用上一次主动翻页的位置，避免逐次向前取整。
-      if (keepPosition && this.readingOffset > 0) {
-        page = count - 1;
-        while (page > 0 && this.starts[page] > this.readingOffset) page--;
-      } else if (this.current < 0 && previousTotal > 0) {
+      if (keepPosition && this.current >= 0) returnOffset = this.readingOffset;
+      if (returnOffset === undefined && this.current < 0 && previousTotal > 0) {
         page = Math.floor((page + 0.5) * count / previousTotal);
       }
     }
+    // 以原页为起点，连续插图可能有相同的文字偏移，命中即停。
+    if (returnOffset !== undefined) {
+      const last = this.starts.length - 2;
+      page = Math.min(page, last);
+      while (page > 0 && this.starts[page] > returnOffset) page--;
+      while (page < last && this.starts[page] < returnOffset && this.starts[page + 1] <= returnOffset) page++;
+    }
     if (anchor) {
-      const el = this.element.querySelector(`#${CSS.escape(anchor)}, a[name="${CSS.escape(anchor)}"]`);
-      const rect = el?.getClientRects()[0];
-      if (!rect) return { ...this.go(page), anchorMissing: true };
+      const rect = anchor.getClientRects()[0];
+      if (!rect) return { anchorMissing: true };
       page = Math.floor((rect.left - this.element.getBoundingClientRect().left) / width);
     }
     return this.go(page, keepPosition);
+  }
+
+  repaint() {
+    return this.bookmarks.paint(this.current);
   }
 
   go(page: number, keepPosition = false) {
@@ -143,6 +154,6 @@ export default class Page {
     }
     this.current = next;
     this.element.style.left = `${-next * this.width}px`;
-    return { page: next, total, length: this.starts[next + 1] - this.starts[next] };
+    return { page: next, total, offset: this.starts[next], length: this.starts[next + 1] - this.starts[next] };
   }
 }
